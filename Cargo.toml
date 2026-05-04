@@ -6,7 +6,13 @@ edition = "2024"
 [dependencies]
 
 [dev-dependencies]
-criterion = "0.8"
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+futures = "0.3"
+
+
+[profile.bench]
+debug = true
+
 
 [[bench]]
 name = "criterion_bench"

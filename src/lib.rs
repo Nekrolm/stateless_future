@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    future::poll_fn,
     marker::PhantomData,
     pin::Pin,
     task::{Context, Poll, RawWakerVTable, Waker},
@@ -7,12 +7,20 @@ use std::{
 
 type Status = Poll<()>;
 
-// If finished -> should allways return Status::Ready;
+pub fn suspend() -> impl Future<Output = ()> {
+    let mut done = false;
+    poll_fn(move |_| match std::mem::replace(&mut done, true) {
+        false => Poll::Pending,
+        true => Poll::Ready(()),
+    })
+}
+
+// If finished -> should always return Status::Ready;
 pub trait Handler<S> {
     fn poll(self: Pin<&mut Self>, state: &mut S) -> Status;
 }
 
-pub fn run<S>(state: &mut S, handlers: &mut [Pin<Box<dyn Handler<S>>>]) {
+pub fn run<'a, S>(state: &mut S, handlers: &mut [Pin<&mut (dyn Handler<S> + 'a)>]) {
     loop {
         let mut done = true;
         for h in handlers.iter_mut() {
@@ -25,20 +33,6 @@ pub fn run<S>(state: &mut S, handlers: &mut [Pin<Box<dyn Handler<S>>>]) {
         }
     }
 }
-
-// async fn go_to_hero<State>(_: &mut State) { }
-
-// async fn draw_sheeps<State>(_: &mut State) { }
-
-// async fn boss_behaviour<State>(world: &RefCell<State>) {
-//     let mut world = world.borrow_mut();
-//     go_to_hero(&mut world).await;
-// }
-
-// async fn background_animation<State>(world: &RefCell<State>) {
-//     let mut world = world.borrow_mut();
-//     draw_sheeps(&mut world).await;
-// }
 
 pub struct StateAccessor<S>(PhantomData<S>);
 
@@ -84,20 +78,26 @@ unsafe fn get_state<'a, S>(ctx: &'a mut Context<'_>) -> &'a mut S {
     unsafe { &mut *(ctx.waker().data() as *mut () as *mut S) }
 }
 
-impl<S> StateAccessor<S> {
-    pub async fn with_state<R>(&mut self, f: impl FnOnce(&mut S) -> R) -> R {
-        let mut f = Some(f);
-        std::future::poll_fn(move |ctx| {
-            let Some(f) = f.take() else {
-                unreachable!()
-            };
-            Poll::Ready(f( unsafe {
-                get_state(ctx)
-            }  ))
-        }).await
+struct StateAccessFuture<S, F>(Option<F>, PhantomData<S>);
+
+impl<R, S, F> Future for StateAccessFuture<S, F>
+where
+    F: FnOnce(&mut S) -> R,
+{
+    type Output = R;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Some(f) = (unsafe { self.get_unchecked_mut().0.take() }) else {
+            unreachable!()
+        };
+        Poll::Ready(f(unsafe { get_state(cx) }))
     }
 }
 
+impl<S> StateAccessor<S> {
+    pub fn with_state<R>(&mut self, f: impl FnOnce(&mut S) -> R) -> impl Future<Output = R> {
+        StateAccessFuture(Some(f), PhantomData::<S>)
+    }
+}
 
 pub fn to_handler<S>(async_callback: impl AsyncFnOnce(StateAccessor<S>)) -> impl Handler<S> {
     FutureHandler(Some(async_callback(StateAccessor(PhantomData))))
