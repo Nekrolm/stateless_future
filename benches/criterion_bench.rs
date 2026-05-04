@@ -13,22 +13,18 @@ struct GameState {
 
 async fn increment_handler(mut state: StateAccessor<GameState>) {
     for _ in 0..100 {
-        state
-            .with_state(|s| {
-                s.counter += 1;
-            })
-            .await;
+        state.with_state(|s| {
+            s.counter += 1;
+        });
         suspend().await;
     }
 }
 
 async fn aggregate_handler(mut state: StateAccessor<GameState>) {
     for _ in 0..100 {
-        state
-            .with_state(|s| {
-                s.value += s.counter as u64;
-            })
-            .await;
+        state.with_state(|s| {
+            s.value += s.counter as u64;
+        });
         suspend().await;
     }
 }
